@@ -770,10 +770,5 @@ def cancelRunningJob(kind, label):
         logger.error(label+" is not currently running")
 
 def requestcommand(command,payload):
-    requests=[]
     logger.debug("Requesting Control Action: "+str(command)+" - "+str(payload))
-    if exists(GivLUT.writerequests):
-        with open(GivLUT.writerequests,'rb') as inp:
-            requests=pickle.load(inp)
-    requests.append([command,payload,False])
-    GivLUT.save_writerequests(requests)
+    GivLUT.enqueue_write(command,payload,False)

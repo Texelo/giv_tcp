@@ -3,6 +3,10 @@
 Changes since 3.6.14.
 
 ### Fixed
+- **A long queue of identical writes was run again and again** (Texelo fork). Predbat retries a REST write every ~30s while the inverter is slow to answer, and each retry was queued as well. When the queue got long the read loop took so long to work through it that its watchdog restarted it, and as the queue was only emptied after the last command, everything ran again after each restart. On one day about 860 requests became about 9,900 register-write commands, over 31,000 writes to the inverter. Now:
+  - a write that sets one value (a mode, a rate, a slot, a target, ...) replaces an earlier queued one for the same thing, for REST, MQTT, PALM and reverts alike. Commands that are not plain settings (force charge/export, pauses, reverts, reboot, ...) are never merged, and an earlier request is only merged with a later one if nothing else is queued between them, so their order is kept;
+  - each command leaves the queue before it runs, so a read loop that is restarted part way does not run the commands that already ran;
+  - commands that arrive while the queue is being worked through are run in the same pass.
 - **A battery's values could freeze until GivTCP restarted** (#708, thanks @gcoan). The Modbus library checks each LV battery reply and rejects one where several values jump at once, keeping the battery's last good values, as a garbled reply looks like that. A genuine sudden step, eg. when the battery starts discharging hard, can look the same, and the library held it until GivTCP restarted, so the battery's SOC, voltage and temperature stopped updating for hours. Its rejections weren't in GivTCP's log either. Now:
   - a step that carries on smoothly for 5 minutes (and 10 polls) is accepted as the battery's new values;
   - the library's messages about rejected battery replies are in GivTCP's log;

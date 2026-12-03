@@ -30,12 +30,12 @@ def palm(monkeypatch, tmp_path):
     return palm_soc
 
 def test_target_is_queued_for_the_read_loop(palm):
-    GivLUT.queue_write("setChargeRate", {'chargeRate': '2500'})     # an earlier request stays queued
+    GivLUT.queue_write("setChargeRate", {'chargeRate': '2500'})     # an unrelated earlier request stays queued
     palm.GivTCP_write_soc("set_soc")
     palm.GivTCP_write_soc("set_soc_winter")
+    # the second target replaces the first: only the last charge target is worth writing
     assert GivLUT.load_pickle(GivLUT.writerequests) == [
         ["setChargeRate", {'chargeRate': '2500'}, False],
-        ["setChargeTarget", {'chargeToPercent': 91}, False],
         ["setChargeTarget", {'chargeToPercent': 100}, False],
     ]
     assert palm.inverter.cloud == []

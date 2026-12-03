@@ -672,8 +672,10 @@ def publishStatus(status):
         logger.debug("Unable to publish status "+status+": "+str(e))
 
 async def processWriteRequests(client):
-    """Run any write commands queued in GivLUT.writerequests (by REST, MQTT or the RQ worker) against the plant.
-    Returns True if more commands arrived while these were running, so the caller should call again straight away"""
+    """Run the write commands queued in GivLUT.writerequests (by REST, MQTT or the RQ worker) against the plant, until the
+    queue is empty. Each one leaves the queue before it runs, so if this loop dies part way (eg. the watchdog restarts
+    it) the commands that already ran are not run again. Returns False: everything queued, including commands that
+    arrived while these ran, has been dealt with"""
     if not exists(GivLUT.writerequests):
         return False
     # v2's Gateway model only covers the IR 1600+ block and has no command methods -
@@ -683,10 +685,11 @@ async def processWriteRequests(client):
     else:
         device=client.plant.inverter
     try:
-        logger.debug("Write Request recieved")
-        with open(GivLUT.writerequests, 'rb') as inp:
-            writecommands= pickle.load(inp)
-        for command in writecommands:
+        while True:
+            command=GivLUT.pop_write()
+            if command is None:
+                break
+            logger.debug("Write Request recieved")
             # call wr command and pass parameters
             logger.debug("Command: "+str(command[0])+" was recieved: "+str(command[1]))
             if hasattr(write, command[0]):
@@ -701,23 +704,6 @@ async def processWriteRequests(client):
                 await asyncio.sleep(WRITE_COMMAND_GAP)        #Pause between commands
             else:
                 logger.error("Unknown write command: "+str(command[0])+" - ignoring")
-
-    ## Check write file for anything more since opening and loop again
-        with open(GivLUT.writerequests, 'rb') as inp:
-            newwritecommands= pickle.load(inp)
-        logger.debug("Write Commands lengths: "+str(len(writecommands))+" -> "+str(len(newwritecommands)))
-        if len(newwritecommands)==len(writecommands):     #Only remove if no more commands recieved
-            logger.debug("No new writes, removing writerequest file")
-            os.remove(GivLUT.writerequests)
-        else:
-        #    #Loop straight back to proces smore write commands
-            logger.debug("Looping back to mop up incoming write commands")
-            ## remove old command before looping back
-            for i in newwritecommands[:]:
-                if i in writecommands:
-                    newwritecommands.remove(i)
-            GivLUT.save_writerequests(newwritecommands)
-            return True
     except Exception as e:
         logger.error("Write request error: "+str(e.__class__.__name__)+": "+str(e)+" deleting all pending requests, please try again")
         if exists(GivLUT.writerequests):

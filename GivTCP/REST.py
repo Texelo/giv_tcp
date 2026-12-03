@@ -108,12 +108,7 @@ if setts["evc_enable"]==True:
 
 def requestcommand(command,payload):
     try:
-        requests=[]
-        if exists(GivLUT.writerequests):
-            with open(GivLUT.writerequests,'rb') as inp:
-                requests=pickle.load(inp)
-        requests.append([command,payload,True])
-        GivLUT.save_writerequests(requests)
+        GivLUT.enqueue_write(command,payload,True)
     except:
         e=errDetail()
         logger.error ("Error in requesting control command: "+str(e))

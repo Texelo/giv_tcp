@@ -1401,12 +1401,7 @@ def recoverReverts():
 def queueWrite(command, payload):
     """Run by the RQ worker when a timed revert is due. The worker has no inverter connection, so hand the
     revert to the read loop via the write request queue, where it runs as command(device, payload, True)."""
-    requests=[]
-    if exists(GivLUT.writerequests):
-        with open(GivLUT.writerequests,'rb') as inp:
-            requests=pickle.load(inp)
-    requests.append([command,payload,False])
-    GivLUT.save_writerequests(requests)
+    GivLUT.enqueue_write(command,payload,False)
     logger.info("Queued "+str(command)+" for the read loop")
 
 def cancelJob(device, jobid, readloop=False):

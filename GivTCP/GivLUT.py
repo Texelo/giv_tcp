@@ -286,11 +286,72 @@ class GivLUT:
         """Replace the write request queue in one step, so the read loop never reads a partly written file"""
         GivLUT.save_pickle(GivLUT.writerequests, requests)
 
+    # Write commands that just set one value, so a newer request for the same thing makes an older queued one pointless.
+    # Everything else (force charge/export, pauses, reverts, cancelJob, reboot, calibration, ...) is never merged, and
+    # acts as a barrier: a request is only merged with an earlier one if nothing else is queued between them, so the
+    # order of unrelated commands is kept
+    COALESCE_COMMANDS=frozenset([
+        "enableChargeSchedule","enableDischargeSchedule","enableChargeTarget","enableDischarge","enableRTC",
+        "setEcoMode","setBatteryMode","setBatteryPauseMode","setBatteryReserve","setBatteryCutoff",
+        "setChargeRate","setChargeRateAC","setDischargeRate","setDischargeRateAC","setActivePowerRate",
+        "setChargeTarget","setChargeTarget2","setDischargeTarget","setExportTarget","setExportLimit",
+        "setChargeSlot","setChargeSlotStart","setChargeSlotEnd","setDischargeSlot","setDischargeSlotStart","setDischargeSlotEnd",
+        "setExportSlot","setExportSlotStart","setExportSlotEnd","setPauseSlot","setPauseStart","setPauseEnd",
+        "setForceCharge","setForceDischarge","setACCharge","setEmsPlant","setCarChargeBoost"])
+
+    def write_key(command, payload):
+        """What a queued write sets, or None if it must never be merged. Two writes with the same key set the same thing
+        (the same command, slot and fields), so the later one replaces the earlier"""
+        if command not in GivLUT.COALESCE_COMMANDS:
+            return None
+        if isinstance(payload, dict):
+            return (command, str(payload.get('slot')), tuple(sorted(str(k) for k in payload)))
+        return (command, None, None)
+
+    def write_queue_lock():
+        """Held while the write request queue is read and changed, as REST, MQTT, the RQ worker and the read loop all use it"""
+        return GivLUT.fileLock(GivLUT.writerequests+".lock")
+
+    def enqueue_write(command, payload, reply):
+        """Add a write command for the read loop (reply: a REST caller is waiting for the answer). An earlier request
+        that sets the same thing, with nothing else queued after it, is dropped: only the last one matters, and
+        callers such as Predbat retry the same request every ~30s while the inverter is slow, which otherwise piles up
+        and is run again and again"""
+        with GivLUT.write_queue_lock():
+            requests=(GivLUT.load_pickle(GivLUT.writerequests) if exists(GivLUT.writerequests) else None) or []
+            key=GivLUT.write_key(command,payload)
+            if key is not None:
+                i=len(requests)
+                while i>0:
+                    earlier=requests[i-1]
+                    if GivLUT.write_key(earlier[0],earlier[1])!=key:
+                        if earlier[0] not in GivLUT.COALESCE_COMMANDS:
+                            break           # a barrier: don't reorder across it
+                    else:
+                        del requests[i-1]
+                    i-=1
+            requests.append([command,payload,reply])
+            GivLUT.save_writerequests(requests)
+
+    def pop_write():
+        """Take the next write command off the queue, or None if it is empty. It leaves the queue before it runs, so if the
+        read loop dies part way (eg. the watchdog restarts it) the commands that already ran are not run again"""
+        with GivLUT.write_queue_lock():
+            requests=(GivLUT.load_pickle(GivLUT.writerequests) if exists(GivLUT.writerequests) else None) or []
+            if not requests:
+                if exists(GivLUT.writerequests):
+                    os.remove(GivLUT.writerequests)
+                return None
+            first=requests.pop(0)
+            if requests:
+                GivLUT.save_writerequests(requests)
+            else:
+                os.remove(GivLUT.writerequests)
+            return first
+
     def queue_write(command, payload):
         """Ask the read loop to run a write command on its connection, with no reply (as an MQTT command is)"""
-        requests=(GivLUT.load_pickle(GivLUT.writerequests) if exists(GivLUT.writerequests) else None) or []
-        requests.append([command,payload,False])
-        GivLUT.save_writerequests(requests)
+        GivLUT.enqueue_write(command,payload,False)
 
     def put_regcache(regCacheStack):
         with GivLUT.fileLock(GivLUT.cachelockfile):     # so it can't land in the middle of an update_regcache()
