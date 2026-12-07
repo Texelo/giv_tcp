@@ -117,23 +117,13 @@ def requestcommand(command,payload):
 RESPONSE_TIMEOUT=15
 
 def response(id: str):
-    responses=[]
     starttime=datetime.datetime.now()
     while True:
         time.sleep(0.1)
-        if exists(GivLUT.restresponse):
-            with GivLUT.restlock:
-                with open(GivLUT.restresponse,'r') as inp:
-                    responses=json.load(inp)
-                for response in responses[:]:
-                    logger.debug("Response in file is: "+str(response))
-                    if response['id']==id:
-                        logger.debug("found REST response")
-                        # remove item from responses
-                        responses.remove(response)
-                        with open(GivLUT.restresponse,'w') as outp:
-                            outp.write(json.dumps(responses))
-                        return response['result']            
+        result=GivLUT.take_response(id)
+        if result is not None:
+            logger.debug("found REST response")
+            return result
         waittime=datetime.datetime.now()-starttime
         if waittime.total_seconds()>RESPONSE_TIMEOUT:
             return "{'result':'Error: REST response timeout. Unknown success'}"

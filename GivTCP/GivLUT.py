@@ -6,6 +6,7 @@ from givenergy_modbus.exceptions import CommunicationError
 from settings import GiV_Settings
 import logging
 import pickle
+import json
 import datetime
 from os.path import exists
 from os import remove, path
@@ -285,6 +286,55 @@ class GivLUT:
     def save_writerequests(requests):
         """Replace the write request queue in one step, so the read loop never reads a partly written file"""
         GivLUT.save_pickle(GivLUT.writerequests, requests)
+
+    def responses_lock():
+        """Held while the REST responses file is read and changed. REST and the read loop are different processes, so the
+        in-process restlock does not cover them: two of them rewriting the file at once left it holding two JSON values,
+        after which every read of it failed and no REST write could be answered or cleared"""
+        return GivLUT.fileLock(GivLUT.restresponse+".lock")
+
+    def load_responses():
+        """The REST responses not yet collected (a list). A file that can't be read, eg. one damaged by an older version,
+        counts as empty so that it can't break every later request"""
+        try:
+            with open(GivLUT.restresponse,'r') as inp:
+                responses=json.load(inp)
+        except FileNotFoundError:
+            return []
+        except ValueError as e:
+            logger.warning("Ignoring the unreadable REST responses file: "+str(e))
+            return []
+        return responses if isinstance(responses,list) else []
+
+    def add_response(command, result):
+        """Hand a write command's result to the REST request waiting for it. Responses nobody collected (the caller gave
+        up) are dropped once there are more than 100"""
+        with GivLUT.responses_lock():
+            responses=GivLUT.load_responses()
+            responses.append({'id':command,'result':result})
+            logger.debug("responses is: "+str(responses))
+            GivLUT.save_responses(responses[-100:])
+
+    def take_response(command):
+        """Take (and remove) the oldest response for this command, or None if there isn't one yet"""
+        if not exists(GivLUT.restresponse):
+            return None
+        with GivLUT.responses_lock():
+            responses=GivLUT.load_responses()
+            for response in responses:
+                if isinstance(response,dict) and response.get('id')==command:
+                    responses.remove(response)
+                    GivLUT.save_responses(responses)
+                    return response.get('result')
+        return None
+
+    def save_responses(responses):
+        """Save in one step, so a reader never sees a partly written file"""
+        import threading
+        tmp=GivLUT.restresponse+"."+str(os.getpid())+"."+str(threading.get_ident())+".tmp"
+        with open(tmp,'w') as outp:
+            outp.write(json.dumps(responses))
+        os.replace(tmp,GivLUT.restresponse)
 
     # Write commands that just set one value, so a newer request for the same thing makes an older queued one pointless.
     # Everything else (force charge/export, pauses, reverts, cancelJob, reboot, calibration, ...) is never merged, and

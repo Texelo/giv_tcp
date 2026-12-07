@@ -624,15 +624,7 @@ WRITE_COMMAND_GAP=0.3
 
 def restRespond(command,result):
     # Hand a write command's result to the REST request waiting for it (REST.response)
-    responses=[]
-    with GivLUT.restlock:
-        if exists(GivLUT.restresponse):
-            with open(GivLUT.restresponse,'r') as inp:
-                responses=json.load(inp)
-        responses.append({'id':command,'result':result})
-        logger.debug("responses is: "+str(responses))
-        with open(GivLUT.restresponse,'w') as outp:
-            outp.write(json.dumps(responses))
+    GivLUT.add_response(command,result)
 
 def holdWrites(seconds_left):
     """During a recovery pause: answer REST write requests straight away rather than leave them to time out, as
